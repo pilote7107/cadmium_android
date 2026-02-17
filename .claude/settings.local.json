@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(./gradlew :android-library:assemble:*)",
+      "Bash(adb devices:*)"
+    ]
+  }
+}
