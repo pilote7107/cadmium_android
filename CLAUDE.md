@@ -36,7 +36,9 @@ android-library/          # Android Library module
 │   │   └── jni_bridge.cpp           # JNI bridge - type conversions
 │   └── AndroidManifest.xml
 ├── src/test/java/com/cadmium/dsp/
-│   └── DspProcessorTest.kt          # Unit tests
+│   └── DspProcessorTest.kt          # Unit tests (JVM only)
+├── src/androidTest/java/com/cadmium/dsp/
+│   └── DspProcessorInstrumentedTest.kt  # Instrumented tests (device/emulator)
 ├── build.gradle.kts                 # Android + NDK build config
 └── CMakeLists.txt                   # Native C++ build config
 
@@ -62,8 +64,11 @@ All commands run from project root (`cadmium_android_dsp/`):
 # Build release AAR
 ./gradlew :android-library:assembleRelease
 
-# Run unit tests
+# Run unit tests (JVM - native library not available)
 ./gradlew :android-library:testDebugUnitTest
+
+# Run instrumented tests (requires device/emulator)
+./gradlew :android-library:connectedDebugAndroidTest
 
 # Run specific test
 ./gradlew :android-library:testDebugUnitTest --tests "*DspProcessorTest.testHelloWorld"
@@ -192,6 +197,7 @@ DEBUG_FULL = 0xFFFFFFFF
 - **Always:** Check for `nullptr` before dereferencing
 - **Always:** Release JNI references (`ReleaseByteArrayElements`)
 - **Type conversions:** Use helper functions in `jni_bridge.cpp`
+- **Unused parameters:** Mark with `(void)paramName;` to avoid `-Werror,-Wunused-parameter`
 
 ## Build System
 
@@ -204,6 +210,12 @@ DEBUG_FULL = 0xFFFFFFFF
 - `targetSdk = 34` (Android 14)
 - `compileSdk = 34`
 - ABIs: arm64-v8a, armeabi-v7a, x86, x86_64
+
+**Important:** `gradle.properties` must specify JDK path:
+```properties
+org.gradle.java.home=C:\\Program Files\\Android\\Android Studio\\jbr
+```
+This prevents Gradle daemon conflicts when system JAVA_HOME differs from Android Studio's JDK.
 
 ### CMake (Native)
 
@@ -274,11 +286,33 @@ val info = processor.getDebugInfo(data, DebugLevel.DEBUG_PREPROCESSING)
 - Test all debug flags
 - Test error conditions
 
-### Instrumented Tests (TODO)
+### Instrumented Tests ✅
 
-For testing on real devices/emulators:
+**Location:** `android-library/src/androidTest/java/com/cadmium/dsp/DspProcessorInstrumentedTest.kt`
+
+**Run tests (requires device/emulator):**
 ```bash
-./gradlew :android-library:connectedAndroidTest
+# Start emulator first, then:
+./gradlew :android-library:connectedDebugAndroidTest
+```
+
+**Current tests (9 tests, all passing):**
+- `testHelloWorld()` - Validates JNI communication on real device
+- `testProcessWithDebugOff()` - Full pipeline test
+- `testProcessWithDebugInput()` - Tests DEBUG_INPUT flag
+- `testProcessWithDebugPreprocessing()` - Tests DEBUG_PREPROCESSING flag
+- `testProcessWithDebugProcessing()` - Tests DEBUG_PROCESSING flag
+- `testProcessWithDebugPostprocessing()` - Tests DEBUG_POSTPROCESSING flag
+- `testCombinedDebugFlags()` - Tests combined flags
+- `testDebugLevelConstants()` - Verify debug constants
+- `testPerformance()` - Performance benchmarks (100, 1000, 10000 bytes)
+
+**Why instrumented tests?**
+Unit tests run on JVM and cannot load native `.so` libraries. Instrumented tests run on actual Android devices/emulators where native libraries are available.
+
+**Test results location:**
+```
+android-library/build/reports/androidTests/connected/debug/index.html
 ```
 
 ## Common Development Tasks
@@ -387,8 +421,18 @@ std::vector<uint8_t> EcgProcessor::preprocessData(const std::vector<uint8_t>& da
 - Or specify version in `build.gradle.kts`
 
 **"undefined reference to __android_log_print"**
-- Ensure `find_library(log-lib log)` in CMakeLists.txt
+- Ensure `find_library(log-lib log)` in CMakeLtxt
 - Ensure `target_link_libraries(cadmium_dsp ${log-lib})`
+
+**"error: unused parameter 'env' [-Werror,-Wunused-parameter]"**
+- Mark unused JNI parameters with `(void)paramName;` at function start
+- Example: `(void)env; (void)thiz;`
+- This satisfies `-Werror` while keeping valid JNI signatures
+
+**"Kotlin compiler cannot parse Java version 25.x.x"**
+- Set `org.gradle.java.home` in `gradle.properties` to Android Studio's JDK
+- Example: `org.gradle.java.home=C:\\Program Files\\Android\\Android Studio\\jbr`
+- Avoids conflicts between system JAVA_HOME and Gradle's JDK
 
 ### Runtime Issues
 
@@ -404,10 +448,11 @@ std::vector<uint8_t> EcgProcessor::preprocessData(const std::vector<uint8_t>& da
 
 ### Test Issues
 
-**"Test skipped" warnings**
-- Unit tests may not have native library access
-- Run on device/emulator with instrumented tests
-- Or build and run example app
+**"Test skipped" warnings in unit tests**
+- Unit tests run on JVM and cannot load native `.so` libraries
+- This is expected behavior for JNI projects
+- Use instrumented tests instead: `./gradlew :android-library:connectedDebugAndroidTest`
+- Instrumented tests run on device/emulator where native libraries work
 
 ## Performance Tips
 
@@ -461,8 +506,8 @@ std::vector<uint8_t> EcgProcessor::preprocessData(const std::vector<uint8_t>& da
 
 ### Phase 3: Testing & Integration
 - [ ] Create example Android app
-- [ ] Add instrumented tests
-- [ ] Performance benchmarks
+- [x] Add instrumented tests (9 tests, 100% passing)
+- [x] Performance benchmarks (included in instrumented tests)
 
 ### Phase 4: Production
 - [ ] Optimize with NEON SIMD
@@ -495,6 +540,7 @@ For questions or issues:
 
 ---
 
-**Current Status:** Phase 1 Complete ✅ (Foundation + Hello World)
-**Next Milestone:** Implement ECG processing algorithms
+**Current Status:** Phase 1 Complete ✅ (Foundation + Hello World + Instrumented Tests)
+**Tests Status:** 9/9 instrumented tests passing on Android 16 emulator
+**Next Milestone:** Implement ECG processing algorithms (Phase 2)
 **Last Updated:** 2026-02-17
